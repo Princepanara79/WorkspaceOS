@@ -1,0 +1,105 @@
+name: WorkshopOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend Lint, Typecheck, Unit & PostgreSQL RLS Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: workshopos
+          POSTGRES_USER: migrator
+          POSTGRES_PASSWORD: migrator_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U migrator -d workshopos"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_MIGRATOR_URL: postgresql://migrator:migrator_ci_password@localhost:5432/workshopos?schema=public
+      DATABASE_URL: postgresql://app_user:app_dev_password_change_me@localhost:5432/workshopos?schema=public
+      BETTER_AUTH_SECRET: ci_test_secret_at_least_32_characters_long_1234
+      BETTER_AUTH_URL: http://localhost:3001
+      APP_ORIGIN: http://localhost:3000
+      COOKIE_SECURE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pnpm install --frozen-lockfile
+      - name: Initialize restricted app_user role
+        run: |
+          PGPASSWORD=migrator_ci_password psql -h localhost -U migrator -d workshopos -f backend/prisma/init-roles.sql
+      - name: Generate Prisma client and deploy migrations
+        working-directory: backend
+        run: |
+          pnpm prisma:generate
+          pnpm prisma:migrate:deploy
+      - name: Format check
+        working-directory: backend
+        run: pnpm format:check
+      - name: Lint
+        working-directory: backend
+        run: pnpm lint
+      - name: Typecheck
+        working-directory: backend
+        run: pnpm typecheck
+      - name: Unit tests
+        working-directory: backend
+        run: pnpm test
+      - name: PostgreSQL RLS & Security Integration tests
+        working-directory: backend
+        run: pnpm test:integration
+      - name: Build
+        working-directory: backend
+        run: pnpm build
+
+  frontend:
+    name: Frontend Lint, Typecheck, Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Format check
+        working-directory: frontend
+        run: pnpm format:check
+      - name: Lint
+        working-directory: frontend
+        run: pnpm lint
+      - name: Typecheck
+        working-directory: frontend
+        run: pnpm typecheck
+      - name: Unit tests
+        working-directory: frontend
+        run: pnpm test
+      - name: Build
+        working-directory: frontend
+        run: pnpm build

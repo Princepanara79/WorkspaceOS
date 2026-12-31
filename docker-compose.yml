@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: workshopos-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-workshopos}
+      POSTGRES_USER: ${POSTGRES_USER:-migrator}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-migrator_dev_password_change_me}
+    ports:
+      - '5432:5432'
+    volumes:
+      - workshopos_pgdata:/var/lib/postgresql/data
+      - ./backend/prisma/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-migrator} -d ${POSTGRES_DB:-workshopos}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailcatcher:
+    image: dockage/mailcatcher:0.9.0
+    container_name: workshopos-mailcatcher
+    restart: unless-stopped
+    ports:
+      - '1025:1025'
+      - '1080:1080'
+
+volumes:
+  workshopos_pgdata:
