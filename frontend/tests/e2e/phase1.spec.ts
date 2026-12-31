@@ -25,11 +25,15 @@ test.describe('Phase 1: Auth, Invitations, and Workshop Settings', () => {
 
     // 3. Update Workshop Settings
     await page.goto('/settings');
-    await expect(page.getByText(/workshop settings/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /workshop settings/i })).toBeVisible();
     await page.getByRole('button', { name: /save settings/i }).click();
     await expect(page.getByText(/saved/i)).toBeVisible();
 
     // 4. Logout & Login
+    const toggleMenu = page.getByRole('button', { name: /toggle menu/i });
+    if (await toggleMenu.isVisible()) {
+      await toggleMenu.click();
+    }
     await page.getByRole('button', { name: /sign out/i }).click();
     await expect(page).toHaveURL(/\/login/);
 

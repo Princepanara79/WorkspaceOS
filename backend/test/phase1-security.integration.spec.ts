@@ -228,5 +228,57 @@ describe('Phase 1: Multi-tenant RLS & Security Gate', () => {
       .expect(201);
 
     await officeAgent.get('/api/v1/workshop').expect(401);
+
+    // 16. Audit logs: app_user cannot UPDATE or DELETE audit_logs, and no secrets are stored
+    await expect(
+      prisma.runInTenantContext(tenantAId, regA.body.data.user.id, async (tx) => {
+        await tx.$executeRaw`DELETE FROM audit_logs WHERE tenant_id = ${tenantAId}::uuid`;
+      }),
+    ).rejects.toThrow(/permission denied/);
+
+    const logs = await prisma.runInTenantContext(tenantAId, regA.body.data.user.id, async (tx) =>
+      tx.auditLog.findMany({ where: { tenantId: tenantAId } }),
+    );
+    expect(logs.length).toBeGreaterThan(0);
+    expect(JSON.stringify(logs)).not.toContain('StrongPassword123!');
+
+    // 17. Operator username login & forced password change
+    const opUsername = `op_${suffix}`;
+    await agentA
+      .post('/api/v1/users/operators')
+      .set('x-csrf-token', csrfA)
+      .send({
+        name: 'Ramesh Operator',
+        username: opUsername,
+        password: 'TempPassword123!',
+      })
+      .expect(201);
+
+    const opAgent = request.agent(server);
+    const csrfOp = await getCsrf(opAgent);
+    await opAgent
+      .post('/api/v1/auth/sign-in/username')
+      .set('x-csrf-token', csrfOp)
+      .send({ username: opUsername, password: 'TempPassword123!' })
+      .expect(200);
+
+    // Blocked until password is changed
+    const blockedRes = await opAgent.get('/api/v1/workshop').expect(403);
+    expect(blockedRes.body.error.code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+    await opAgent
+      .post('/api/v1/auth/change-password')
+      .set('x-csrf-token', csrfOp)
+      .send({
+        currentPassword: 'TempPassword123!',
+        newPassword: 'NewOperatorPassword123!',
+      })
+      .expect(201);
+
+    await opAgent.get('/api/v1/workshop').expect(200);
+
+    // 18. Logout invalidates session
+    await opAgent.post('/api/v1/auth/sign-out').set('x-csrf-token', csrfOp).send({}).expect(200);
+    await opAgent.get('/api/v1/auth/me').expect(401);
   });
 });
