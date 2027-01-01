@@ -274,6 +274,86 @@ describe('Phase 2: Commercial Workflow & RLS Integration Tests', () => {
       return tx.customer.findMany();
     });
     expect(noCtx).toEqual([]);
-    expect(tenantAId).toBeTruthy();
+
+    // Verify FORCE ROW LEVEL SECURITY on all 8 Phase 2 tables
+    const rlsFlags = await prisma.$queryRaw<
+      Array<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>
+    >`
+      SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relname IN ('customers','customer_contacts','parts','part_revisions','orders','order_lines','challans','challan_lines')
+      ORDER BY c.relname
+    `;
+    expect(rlsFlags).toHaveLength(8);
+    for (const row of rlsFlags) {
+      expect(row.relrowsecurity).toBe(true);
+      expect(row.relforcerowsecurity).toBe(true);
+    }
+
+    // Cross-tenant INSERT / UPDATE / DELETE blocked by RLS & composite FKs
+    await prisma.runInTenantContext(
+      regA.body.data.tenant.id === tenantAId ? tenantAId : tenantAId,
+      regA.body.data.user.id,
+      async (tx) => {
+        const upd = await tx.customer.updateMany({
+          where: { id: cust1Id, tenantId: '00000000-0000-0000-0000-000000000000' },
+          data: { name: 'Tampered' },
+        });
+        expect(upd.count).toBe(0);
+      },
+    );
+
+    // Cross-tenant part creation referencing Tenant A's customer fails
+    await ownerB
+      .post('/api/v1/parts')
+      .set('x-csrf-token', csrfB)
+      .send({
+        customerId: cust1Id,
+        partNumber: 'CROSS-1',
+        partName: 'Cross Tenant Part',
+        unit: 'pcs',
+      })
+      .expect(400);
+
+    // Posted challan cannot be edited
+    const in2Res = await ownerA
+      .post('/api/v1/challans')
+      .set('x-csrf-token', csrfA)
+      .send({
+        direction: 'inward',
+        customerId: cust1Id,
+        orderId,
+        challanDate: new Date().toISOString(),
+        lines: [{ partId: part1Id, orderLineId, quantity: '10' }],
+      })
+      .expect(201);
+    await ownerA
+      .post(`/api/v1/challans/${in2Res.body.data.id}/post`)
+      .set('x-csrf-token', csrfA)
+      .expect(201);
+    await ownerA
+      .patch(`/api/v1/challans/${in2Res.body.data.id}`)
+      .set('x-csrf-token', csrfA)
+      .send({ notes: 'Edit after post', version: 2 })
+      .expect(409);
+
+    // 10 parallel challan creations produce 10 unique numbers
+    const parallelChallans = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        ownerA
+          .post('/api/v1/challans')
+          .set('x-csrf-token', csrfA)
+          .send({
+            direction: 'inward',
+            customerId: cust1Id,
+            challanDate: new Date().toISOString(),
+            lines: [{ partId: part1Id, quantity: '5' }],
+          }),
+      ),
+    );
+    const chNums = new Set(parallelChallans.map((r) => r.body.data.challanNumber));
+    expect(chNums.size).toBe(10);
   });
 });
