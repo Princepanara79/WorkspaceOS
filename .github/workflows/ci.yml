@@ -173,19 +173,22 @@ jobs:
         run: pnpm exec playwright install chromium --with-deps
       - name: Start servers and run Playwright E2E
         run: |
-          cd backend && node dist/main.js &
+          (cd "$GITHUB_WORKSPACE/backend" && exec node dist/main.js) &
           BE_PID=$!
-          cd ../frontend && pnpm start &
+          (cd "$GITHUB_WORKSPACE/frontend" && exec pnpm start) &
           FE_PID=$!
           trap "kill $BE_PID $FE_PID 2>/dev/null || true" EXIT
+          READY=0
           for i in $(seq 1 30); do
             if curl -sf http://localhost:3001/api/v1/health >/dev/null && curl -sf http://localhost:3000/login >/dev/null; then
+              READY=1
               break
             fi
             sleep 1
           done
-          cd /home/runner/work/WorkspaceOS/WorkspaceOS/frontend
-          pnpm test:e2e -- --workers=1 --reporter=list
+          test "$READY" = "1"
+          cd "$GITHUB_WORKSPACE/frontend"
+          pnpm exec playwright test --workers=1 --reporter=list
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7
