@@ -48,7 +48,7 @@ test.describe('Phase 2: Commercial Workflow E2E', () => {
     await expect(page.getByText(`PN-B-${ts}`)).toBeVisible();
 
     // 5 & 6. Create Part Revision with Drawing Upload and verify download
-    await page.getByRole('link', { name: new RegExp(`PN-A-${ts}`) }).click();
+    await page.getByRole('link', { name: new RegExp(`PN-A-${ts}`, 'i') }).click();
     await expect(page).toHaveURL(/\/parts\/.+/);
     await page.getByPlaceholder(/updated bore tolerance/i).fill('Initial drawing release');
     await page.locator('input[type="file"]').setInputFiles({
