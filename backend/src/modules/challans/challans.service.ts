@@ -482,7 +482,7 @@ export class ChallansService {
         },
       });
 
-      const reversalEntry = await tx.challan.create({
+      const createdReversal = await tx.challan.create({
         data: {
           tenantId,
           direction: original.direction,
@@ -499,19 +499,25 @@ export class ChallansService {
           reversedBy: userId,
           notes: `Reversal of ${original.challanNumber}: ${reason}`,
           createdBy: userId,
-          lines: {
-            create: original.lines.map((l) => ({
-              tenantId,
-              orderLineId: l.orderLineId,
-              partId: l.partId,
-              descriptionSnapshot: l.descriptionSnapshot,
-              partNumberSnapshot: l.partNumberSnapshot,
-              unitSnapshot: l.unitSnapshot,
-              quantity: l.quantity,
-              notes: l.notes,
-            })),
-          },
         },
+      });
+
+      await tx.challanLine.createMany({
+        data: original.lines.map((l) => ({
+          tenantId,
+          challanId: createdReversal.id,
+          orderLineId: l.orderLineId,
+          partId: l.partId,
+          descriptionSnapshot: l.descriptionSnapshot,
+          partNumberSnapshot: l.partNumberSnapshot,
+          unitSnapshot: l.unitSnapshot,
+          quantity: l.quantity,
+          notes: l.notes,
+        })),
+      });
+
+      const reversalEntry = await tx.challan.findUniqueOrThrow({
+        where: { id: createdReversal.id },
         include: { lines: true },
       });
 
