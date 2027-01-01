@@ -425,7 +425,7 @@ export class OrdersService {
         linePayloads.push(await this.validateAndBuildLineData(tx, tenantId, dto.customerId, l));
       }
 
-      const order = await tx.order.create({
+      const createdOrder = await tx.order.create({
         data: {
           tenantId,
           customerId: dto.customerId,
@@ -438,10 +438,18 @@ export class OrdersService {
           notes: dto.notes ?? null,
           createdBy: userId,
           updatedBy: userId,
-          lines: {
-            create: linePayloads,
-          },
         },
+      });
+
+      await tx.orderLine.createMany({
+        data: linePayloads.map((lp) => ({
+          ...lp,
+          orderId: createdOrder.id,
+        })),
+      });
+
+      const order = await tx.order.findUniqueOrThrow({
+        where: { id: createdOrder.id },
         include: { lines: true },
       });
 

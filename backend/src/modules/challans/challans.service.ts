@@ -222,7 +222,7 @@ export class ChallansService {
         dto.lines,
       );
 
-      const created = await tx.challan.create({
+      const createdChallan = await tx.challan.create({
         data: {
           tenantId,
           direction: dto.direction,
@@ -236,8 +236,18 @@ export class ChallansService {
           acknowledgedBy: dto.acknowledgedBy ?? null,
           notes: dto.notes ?? null,
           createdBy: userId,
-          lines: { create: linePayloads },
         },
+      });
+
+      await tx.challanLine.createMany({
+        data: linePayloads.map((lp) => ({
+          ...lp,
+          challanId: createdChallan.id,
+        })),
+      });
+
+      const created = await tx.challan.findUniqueOrThrow({
+        where: { id: createdChallan.id },
         include: { lines: true },
       });
 
