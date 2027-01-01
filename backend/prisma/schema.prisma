@@ -113,6 +113,14 @@ model Tenant {
   auditLogs       AuditLog[]
   numberSequences NumberSequence[]
   sessions        Session[]
+  customers       Customer[]
+  customerContacts CustomerContact[]
+  parts           Part[]
+  partRevisions   PartRevision[]
+  orders          Order[]
+  orderLines      OrderLine[]
+  challans        Challan[]
+  challanLines    ChallanLine[]
 
   @@map("tenants")
 }
@@ -197,4 +205,274 @@ model NumberSequence {
   @@unique([tenantId, id])
   @@unique([tenantId, docType])
   @@map("number_sequences")
+}
+
+// ============================================================================
+// PHASE 2: COMMERCIAL WORKFLOW (Tenant-Scoped, Forced RLS)
+// ============================================================================
+
+enum PartUnit {
+  pcs
+  kg
+  meter
+  set
+  lot
+}
+
+enum OrderStatus {
+  draft
+  confirmed
+  in_production
+  ready_to_dispatch
+  partially_dispatched
+  dispatched
+  cancelled
+}
+
+enum ChallanDirection {
+  inward
+  outward
+}
+
+enum ChallanStatus {
+  draft
+  posted
+  reversed
+}
+
+model Customer {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  customerCode    String   @map("customer_code")
+  name            String
+  legalName       String?  @map("legal_name")
+  gstin           String?
+  phone           String?
+  email           String?
+  billingAddress  String?  @map("billing_address")
+  shippingAddress String?  @map("shipping_address")
+  city            String?
+  state           String?
+  pincode         String?
+  notes           String?
+  isActive        Boolean  @default(true) @map("is_active")
+  version         Int      @default(1)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy       String   @map("created_by") @db.Uuid
+  updatedBy       String   @map("updated_by") @db.Uuid
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contacts CustomerContact[]
+  parts    Part[]
+  orders   Order[]
+  challans Challan[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, customerCode])
+  @@index([tenantId, isActive, name])
+  @@index([tenantId, phone])
+  @@map("customers")
+}
+
+model CustomerContact {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  name        String
+  designation String?
+  phone       String?
+  email       String?
+  isPrimary   Boolean  @default(false) @map("is_primary")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy   String   @map("created_by") @db.Uuid
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, customerId])
+  @@map("customer_contacts")
+}
+
+model Part {
+  id                    String   @id @default(uuid()) @db.Uuid
+  tenantId              String   @map("tenant_id") @db.Uuid
+  customerId            String   @map("customer_id") @db.Uuid
+  partNumber            String   @map("part_number")
+  partName              String   @map("part_name")
+  description           String?
+  unit                  PartUnit
+  materialSpecification String?  @map("material_specification")
+  drawingNumber         String?  @map("drawing_number")
+  currentRevisionId     String?  @map("current_revision_id") @db.Uuid
+  isActive              Boolean  @default(true) @map("is_active")
+  version               Int      @default(1)
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy             String   @map("created_by") @db.Uuid
+  updatedBy             String   @map("updated_by") @db.Uuid
+
+  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer     Customer       @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  revisions    PartRevision[]
+  orderLines   OrderLine[]
+  challanLines ChallanLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, customerId, partNumber])
+  @@index([tenantId, isActive, partName])
+  @@map("parts")
+}
+
+model PartRevision {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  partId           String    @map("part_id") @db.Uuid
+  revisionNumber   Int       @map("revision_number")
+  revisionLabel    String    @map("revision_label")
+  drawingFileKey   String?   @map("drawing_file_key")
+  drawingFileName  String?   @map("drawing_file_name")
+  drawingMimeType  String?   @map("drawing_mime_type")
+  drawingSizeBytes Int?      @map("drawing_size_bytes")
+  drawingSha256    String?   @map("drawing_sha256")
+  revisionNotes    String    @map("revision_notes")
+  effectiveDate    DateTime? @map("effective_date") @db.Date
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy        String    @map("created_by") @db.Uuid
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  part       Part        @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
+  orderLines OrderLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, partId, revisionNumber])
+  @@index([tenantId, partId])
+  @@map("part_revisions")
+}
+
+model Order {
+  id                 String      @id @default(uuid()) @db.Uuid
+  tenantId           String      @map("tenant_id") @db.Uuid
+  customerId         String      @map("customer_id") @db.Uuid
+  orderNumber        String      @map("order_number")
+  customerPoNumber   String?     @map("customer_po_number")
+  orderDate          DateTime    @map("order_date") @db.Timestamptz(6)
+  dueDate            DateTime    @map("due_date") @db.Timestamptz(6)
+  currency           String      @default("INR")
+  status             OrderStatus @default(draft)
+  notes              String?
+  version            Int         @default(1)
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy          String      @map("created_by") @db.Uuid
+  updatedBy          String      @map("updated_by") @db.Uuid
+  cancelledAt        DateTime?   @map("cancelled_at") @db.Timestamptz(6)
+  cancelledBy        String?     @map("cancelled_by") @db.Uuid
+  cancellationReason String?     @map("cancellation_reason")
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer    @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  lines    OrderLine[]
+  challans Challan[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, orderNumber])
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, customerId])
+  @@map("orders")
+}
+
+model OrderLine {
+  id                  String    @id @default(uuid()) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  orderId             String    @map("order_id") @db.Uuid
+  partId              String    @map("part_id") @db.Uuid
+  partRevisionId      String?   @map("part_revision_id") @db.Uuid
+  descriptionSnapshot String    @map("description_snapshot")
+  partNumberSnapshot  String    @map("part_number_snapshot")
+  unitSnapshot        PartUnit  @map("unit_snapshot")
+  orderedQty          Decimal   @map("ordered_qty") @db.Decimal(14, 4)
+  unitRate            Decimal   @map("unit_rate") @db.Decimal(14, 2)
+  lineTotal           Decimal   @map("line_total") @db.Decimal(14, 2)
+  dueDate             DateTime? @map("due_date") @db.Timestamptz(6)
+  notes               String?
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order        Order         @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  part         Part          @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
+  partRevision PartRevision? @relation(fields: [tenantId, partRevisionId], references: [tenantId, id], onDelete: Restrict)
+  challanLines ChallanLine[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, orderId])
+  @@index([tenantId, partId])
+  @@map("order_lines")
+}
+
+model Challan {
+  id                String           @id @default(uuid()) @db.Uuid
+  tenantId          String           @map("tenant_id") @db.Uuid
+  direction         ChallanDirection
+  challanNumber     String           @map("challan_number")
+  challanDate       DateTime         @map("challan_date") @db.Timestamptz(6)
+  customerId        String           @map("customer_id") @db.Uuid
+  orderId           String?          @map("order_id") @db.Uuid
+  externalRef       String?          @map("external_ref")
+  vehicleNo         String?          @map("vehicle_no")
+  status            ChallanStatus    @default(draft)
+  acknowledgedBy    String?          @map("acknowledged_by")
+  notes             String?
+  reversesChallanId String?          @map("reverses_challan_id") @db.Uuid
+  version           Int              @default(1)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy         String           @map("created_by") @db.Uuid
+  postedAt          DateTime?        @map("posted_at") @db.Timestamptz(6)
+  postedBy          String?          @map("posted_by") @db.Uuid
+  reversedAt        DateTime?        @map("reversed_at") @db.Timestamptz(6)
+  reversedBy        String?          @map("reversed_by") @db.Uuid
+  reversalReason    String?          @map("reversal_reason")
+
+  tenant          Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer        Customer      @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  order           Order?        @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  reversesChallan Challan?      @relation("ChallanReversal", fields: [tenantId, reversesChallanId], references: [tenantId, id], onDelete: Restrict)
+  reversedByEntry Challan?      @relation("ChallanReversal")
+  lines           ChallanLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, direction, challanNumber])
+  @@unique([tenantId, reversesChallanId])
+  @@index([tenantId, direction, status, challanDate])
+  @@index([tenantId, customerId])
+  @@index([tenantId, orderId])
+  @@map("challans")
+}
+
+model ChallanLine {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  challanId           String   @map("challan_id") @db.Uuid
+  orderLineId         String?  @map("order_line_id") @db.Uuid
+  partId              String   @map("part_id") @db.Uuid
+  descriptionSnapshot String   @map("description_snapshot")
+  partNumberSnapshot  String   @map("part_number_snapshot")
+  unitSnapshot        PartUnit @map("unit_snapshot")
+  quantity            Decimal  @db.Decimal(14, 4)
+  notes               String?
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  challan   Challan    @relation(fields: [tenantId, challanId], references: [tenantId, id], onDelete: Cascade)
+  orderLine OrderLine? @relation(fields: [tenantId, orderLineId], references: [tenantId, id], onDelete: Restrict)
+  part      Part       @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, challanId])
+  @@index([tenantId, orderLineId])
+  @@map("challan_lines")
 }

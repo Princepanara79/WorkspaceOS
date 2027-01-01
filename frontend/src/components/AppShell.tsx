@@ -3,7 +3,18 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Building2, KeyRound, LogOut, Menu, Settings, Users, X } from 'lucide-react';
+import {
+  Building2,
+  ClipboardList,
+  FileText,
+  KeyRound,
+  Layers,
+  LogOut,
+  Menu,
+  Settings,
+  Users,
+  X,
+} from 'lucide-react';
 import { getMessages, type Locale } from '@/i18n/messages';
 import { apiRequest, clearCsrfCache } from '@/lib/api-client';
 
@@ -41,6 +52,8 @@ export function AppShell({ me, locale, onLocaleChange, children }: AppShellProps
 
   const activeWorkshop = me.memberships.find((m) => m.tenantId === me.activeTenantId);
   const isOwner = me.activeRole === 'OWNER';
+  const isCommercialRole =
+    me.activeRole === 'OWNER' || me.activeRole === 'OFFICE' || me.activeRole === 'SUPERVISOR';
 
   async function handleLogout() {
     try {
@@ -60,6 +73,14 @@ export function AppShell({ me, locale, onLocaleChange, children }: AppShellProps
   }
 
   const navItems = [
+    ...(isCommercialRole
+      ? [
+          { href: '/customers', label: t.nav.customers, icon: Users },
+          { href: '/parts', label: t.nav.parts, icon: Layers },
+          { href: '/orders', label: t.nav.orders, icon: ClipboardList },
+          { href: '/challans', label: t.nav.challans, icon: FileText },
+        ]
+      : []),
     ...(isOwner
       ? [
           { href: '/users', label: t.nav.users, icon: Users },
@@ -72,7 +93,7 @@ export function AppShell({ me, locale, onLocaleChange, children }: AppShellProps
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[var(--bg-canvas)]">
       {/* Mobile Header (360px+) */}
-      <header className="md:hidden flex items-center justify-between bg-slate-900 text-white px-4 py-3">
+      <header className="print:hidden md:hidden flex items-center justify-between bg-slate-900 text-white px-4 py-3">
         <div className="flex items-center gap-2">
           <Building2 className="w-5 h-5 text-amber-400" />
           <span className="font-semibold text-sm truncate max-w-[180px]">
@@ -100,7 +121,7 @@ export function AppShell({ me, locale, onLocaleChange, children }: AppShellProps
 
       {/* Sidebar */}
       <aside
-        className={`${
+        className={`print:hidden ${
           mobileOpen ? 'flex' : 'hidden'
         } md:flex flex-col w-full md:w-64 bg-slate-900 text-slate-100 p-4 justify-between shrink-0`}
       >

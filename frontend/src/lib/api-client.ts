@@ -41,11 +41,12 @@ export async function apiRequest<T>(
   } = {},
 ): Promise<T> {
   const method = options.method ?? 'GET';
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
 
-  if (options.body !== undefined) {
+  if (options.body !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -57,7 +58,12 @@ export async function apiRequest<T>(
     method,
     headers,
     credentials: 'include',
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    body:
+      options.body === undefined
+        ? undefined
+        : isFormData
+          ? (options.body as FormData)
+          : JSON.stringify(options.body),
   });
 
   const text = await res.text();
@@ -78,4 +84,16 @@ export async function apiRequest<T>(
     return parsed.data as T;
   }
   return parsed as T;
+}
+
+export function formatInr(value: string | number | undefined | null): string {
+  if (value === undefined || value === null || value === '') return '—';
+  const num = typeof value === 'number' ? value : Number(value);
+  if (Number.isNaN(num)) return String(value);
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
 }

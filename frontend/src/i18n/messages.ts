@@ -5,6 +5,10 @@ export const messages = {
     appName: 'WorkshopOS',
     tagline: 'CNC & Job-Work Operations',
     nav: {
+      customers: 'Customers',
+      parts: 'Parts',
+      orders: 'Orders',
+      challans: 'Challans',
       users: 'Users & Team',
       settings: 'Workshop Settings',
       changePassword: 'Change Password',
@@ -73,6 +77,10 @@ export const messages = {
     appName: 'WorkshopOS',
     tagline: 'સીએનસી અને જોબ-વર્ક સંચાલન',
     nav: {
+      customers: 'ગ્રાહકો',
+      parts: 'પાર્ટ્સ',
+      orders: 'ઓર્ડર્સ',
+      challans: 'ચલણ',
       users: 'વપરાશકર્તાઓ અને ટીમ',
       settings: 'વર્કશોપ સેટિંગ્સ',
       changePassword: 'પાસવર્ડ બદલો',
