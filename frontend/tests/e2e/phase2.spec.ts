@@ -4,7 +4,7 @@ test.describe('Phase 2: Commercial Workflow E2E', () => {
   test('owner completes customer, contact, part, revision, multi-line order, inward post/reverse, and outward guard', async ({
     page,
   }) => {
-    const ts = Date.now();
+    const ts = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const ownerEmail = `p2-e2e-${ts}@example.com`;
 
     // 1. Register Owner

@@ -185,7 +185,7 @@ jobs:
             sleep 1
           done
           cd /home/runner/work/WorkspaceOS/WorkspaceOS/frontend
-          pnpm test:e2e
+          pnpm test:e2e -- --workers=1 --reporter=list
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7

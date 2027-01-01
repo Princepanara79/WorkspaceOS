@@ -4,7 +4,7 @@ test.describe('Phase 1: Auth, Invitations, and Workshop Settings', () => {
   test('owner registers, updates settings, invites user, logs out, and logs back in', async ({
     page,
   }) => {
-    const ts = Date.now();
+    const ts = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const ownerEmail = `e2e-owner-${ts}@example.com`;
     const inviteEmail = `e2e-office-${ts}@example.com`;
 
