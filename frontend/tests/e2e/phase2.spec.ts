@@ -90,7 +90,12 @@ test.describe('Phase 2: Commercial Workflow E2E', () => {
     await page.locator('select').nth(1).selectOption({ index: 1 });
     await page.locator('select').nth(2).selectOption({ index: 1 });
     await page.locator('select').nth(3).selectOption({ index: 1 });
-    await page.locator('select').nth(4).selectOption({ index: 1 });
+    const orderLineLabel = await page
+      .locator('select')
+      .nth(4)
+      .locator('option', { hasText: new RegExp(`PN-A-${ts}`, 'i') })
+      .textContent();
+    await page.locator('select').nth(4).selectOption({ label: orderLineLabel! });
     await page.getByRole('button', { name: /create challan draft/i }).click();
     await expect(page).toHaveURL(/\/challans\/.+/);
     await page.getByRole('button', { name: /post challan/i }).click();
