@@ -88,7 +88,7 @@ export class JobCardsService {
       where: { tenantId, jobCardId, isReversed: false },
     });
     const inspections = await tx.inspectionRecord.findMany({
-      where: { tenantId, jobCardId },
+      where: { tenantId, jobCardId, productionLog: { isReversed: false } },
     });
 
     const nonCancelledOps = jc.operations.filter((o) => o.status !== 'cancelled');
@@ -109,7 +109,13 @@ export class JobCardsService {
     const inspRework = inspections.map((i) => i.reworkQty.toFixed(4));
     const reworkQty = addQty([...logRework, ...inspRework]);
 
-    const acceptedQty = addQty(inspections.map((i) => i.acceptedQty.toFixed(4)));
+    const acceptedQty = finalOp
+      ? addQty(
+          inspections
+            .filter((i) => i.operationId === finalOp.id)
+            .map((i) => i.acceptedQty.toFixed(4)),
+        )
+      : '0.0000';
     const verifiedGoodQty = finalOp
       ? addQty(
           inspections

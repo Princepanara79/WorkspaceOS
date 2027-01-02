@@ -180,7 +180,7 @@ export class OrdersService {
           select: { id: true },
         },
         productionLogs: { where: { isReversed: false } },
-        inspections: true,
+        inspections: { where: { productionLog: { isReversed: false } } },
       },
     });
 

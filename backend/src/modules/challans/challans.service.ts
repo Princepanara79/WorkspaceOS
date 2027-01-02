@@ -372,6 +372,16 @@ export class ChallansService {
             SELECT id FROM orders WHERE id = ${row.order_id}::uuid AND tenant_id = ${tenantId}::uuid FOR UPDATE
           `;
         }
+        const orderLineIds = lines
+          .map((l) => l.orderLineId)
+          .filter((olId): olId is string => Boolean(olId));
+        if (orderLineIds.length > 0) {
+          await tx.$queryRaw`
+            SELECT id FROM order_lines
+            WHERE id = ANY(${orderLineIds}::uuid[]) AND tenant_id = ${tenantId}::uuid
+            FOR UPDATE
+          `;
+        }
         for (const line of lines) {
           const verifiedQty = line.orderLineId
             ? await this.dispatchVerification.getVerifiedDispatchableQty(

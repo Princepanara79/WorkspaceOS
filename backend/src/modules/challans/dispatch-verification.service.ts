@@ -43,6 +43,7 @@ export class DispatchVerificationService {
         tenantId,
         operationId: { in: finalOpIds },
         isVerified: true,
+        productionLog: { isReversed: false },
       },
       select: { acceptedQty: true },
     });

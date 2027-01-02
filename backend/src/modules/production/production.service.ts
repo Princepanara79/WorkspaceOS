@@ -129,6 +129,59 @@ export class ProductionService {
       const rewStr = formatScaled(parseScaled(dto.reworkQty, 4), 4);
       const producedAt = dto.producedAt ? new Date(dto.producedAt) : new Date();
 
+      if (dto.isReworkCompletion) {
+        if (!dto.reworkSourceLogId) {
+          throw new BadRequestException({
+            code: 'REWORK_SOURCE_LOG_REQUIRED',
+            message: 'reworkSourceLogId is required when logging rework completion',
+          });
+        }
+        const sourceLocked = await tx.$queryRaw<
+          Array<{ id: string; is_reversed: boolean; rework_qty: string }>
+        >`
+          SELECT id, is_reversed, rework_qty::text
+          FROM production_logs
+          WHERE id = ${dto.reworkSourceLogId}::uuid
+            AND tenant_id = ${tenantId}::uuid
+            AND operation_id = ${op.id}::uuid
+          FOR UPDATE
+        `;
+        const sourceRow = sourceLocked[0];
+        if (!sourceRow || sourceRow.is_reversed) {
+          throw new ConflictException({
+            code: 'INVALID_REWORK_SOURCE_LOG',
+            message: 'Rework source production log not found on this operation or was reversed',
+          });
+        }
+        const sourceInspections = await tx.inspectionRecord.findMany({
+          where: { tenantId, productionLogId: dto.reworkSourceLogId },
+          select: { reworkQty: true },
+        });
+        const eligibleRework = addQty([
+          parseScaled(sourceRow.rework_qty, 4) > 0n
+            ? formatScaled(parseScaled(sourceRow.rework_qty, 4), 4)
+            : '0.0000',
+          ...sourceInspections.map((i) => i.reworkQty.toFixed(4)),
+        ]);
+        const priorReworkLogs = await tx.productionLog.findMany({
+          where: {
+            tenantId,
+            reworkSourceLogId: dto.reworkSourceLogId,
+            isReworkCompletion: true,
+            isReversed: false,
+          },
+          select: { grossProducedQty: true },
+        });
+        const completedRework = addQty(priorReworkLogs.map((l) => l.grossProducedQty.toFixed(4)));
+        const nextReworkTotal = addQty([completedRework, grossStr]);
+        if (compareQty(nextReworkTotal, eligibleRework) > 0) {
+          throw new ConflictException({
+            code: 'REWORK_QUANTITY_EXCEEDED',
+            message: `Rework completion (${nextReworkTotal}) exceeds eligible rework quantity (${eligibleRework})`,
+          });
+        }
+      }
+
       const inserted = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO production_logs (
           tenant_id, job_card_id, operation_id, machine_id, operator_id,
@@ -352,6 +405,17 @@ export class ProductionService {
     requestId?: string,
   ) {
     return this.prisma.runInTenantContext(tenantId, userId, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM production_logs
+        WHERE id = ${logId}::uuid AND tenant_id = ${tenantId}::uuid
+        FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        throw new NotFoundException({
+          code: 'PRODUCTION_LOG_NOT_FOUND',
+          message: 'Production log not found',
+        });
+      }
       const log = await tx.productionLog.findFirst({
         where: { id: logId, tenantId },
         include: { inspections: true },
@@ -451,6 +515,17 @@ export class ProductionService {
 
   async verifyLog(tenantId: string, userId: string, logId: string, requestId?: string) {
     return this.prisma.runInTenantContext(tenantId, userId, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM production_logs
+        WHERE id = ${logId}::uuid AND tenant_id = ${tenantId}::uuid
+        FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        throw new NotFoundException({
+          code: 'PRODUCTION_LOG_NOT_FOUND',
+          message: 'Production log not found',
+        });
+      }
       const log = await tx.productionLog.findFirst({
         where: { id: logId, tenantId },
         include: { inspections: true },

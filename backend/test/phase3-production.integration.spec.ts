@@ -329,18 +329,6 @@ describe('Phase 3: Job Cards, Production, Inspection, Dispatch & RLS Integration
       .expect(201);
     const op2LogId = op2Log.body.data.id as string;
 
-    // Rework completion does NOT double-count grossProducedQty
-    await op1Agent
-      .post(`/api/v1/operations/${op2Id}/production-logs`)
-      .set('x-csrf-token', csrfOp1)
-      .send({
-        grossProducedQty: '5',
-        isReworkCompletion: true,
-        reworkSourceLogId: op2LogId,
-        clientUpdateId: `op2-rew-${ts}`,
-      })
-      .expect(201);
-
     // Inspection bounds check (> produced) rejected
     await supAgent
       .post(`/api/v1/production/logs/${op2LogId}/inspect`)
@@ -359,6 +347,18 @@ describe('Phase 3: Job Cards, Production, Inspection, Dispatch & RLS Integration
         reworkQty: '5',
         result: 'partial',
         verifyImmediately: true,
+      })
+      .expect(201);
+
+    // Rework completion does NOT double-count grossProducedQty
+    await op1Agent
+      .post(`/api/v1/operations/${op2Id}/production-logs`)
+      .set('x-csrf-token', csrfOp1)
+      .send({
+        grossProducedQty: '5',
+        isReworkCompletion: true,
+        reworkSourceLogId: op2LogId,
+        clientUpdateId: `op2-rew-${ts}`,
       })
       .expect(201);
 
