@@ -3,6 +3,8 @@
 **Phase:** 3 — Job Cards, Operation Routing & Shop-Floor Production Tracking  
 **Repository:** https://github.com/Princepanara79/WorkspaceOS.git  
 **Branch:** `main`  
+**Verified Code Commit SHA:** `bc429772b1ab417e4ee3fda82884574736e29c09`  
+**GitHub Actions CI Run:** https://github.com/Princepanara79/WorkspaceOS/actions/runs/53255964246 (`completed` — `success`: Backend, Frontend, and Playwright E2E)  
 **Verification Environment:** Windows local workspace + Docker PostgreSQL 16 (`localhost:5433`) + GitHub Actions CI (`ubuntu-latest`, PostgreSQL 16)
 
 ---
