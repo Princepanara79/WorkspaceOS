@@ -4,8 +4,10 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import {
+  Activity,
   Building2,
   ClipboardList,
+  Cpu,
   FileText,
   KeyRound,
   Layers,
@@ -13,6 +15,7 @@ import {
   Menu,
   Settings,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import { getMessages, type Locale } from '@/i18n/messages';
@@ -81,6 +84,9 @@ export function AppShell({ me, locale, onLocaleChange, children }: AppShellProps
           { href: '/challans', label: t.nav.challans, icon: FileText },
         ]
       : []),
+    { href: '/job-cards', label: t.nav.jobCards, icon: Wrench },
+    { href: '/production', label: t.nav.production, icon: Activity },
+    ...(isCommercialRole ? [{ href: '/machines', label: t.nav.machines, icon: Cpu }] : []),
     ...(isOwner
       ? [
           { href: '/users', label: t.nav.users, icon: Users },
