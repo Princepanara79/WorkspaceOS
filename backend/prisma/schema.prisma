@@ -119,8 +119,15 @@ model Tenant {
   partRevisions   PartRevision[]
   orders          Order[]
   orderLines      OrderLine[]
-  challans        Challan[]
-  challanLines    ChallanLine[]
+  challans         Challan[]
+  challanLines     ChallanLine[]
+  machines         Machine[]
+  jobCards         JobCard[]
+  jobOperations    JobCardOperation[]
+  assignmentHist   OperationAssignmentHistory[]
+  productionLogs   ProductionLog[]
+  logReversals     ProductionLogReversal[]
+  inspections      InspectionRecord[]
 
   @@map("tenants")
 }
@@ -406,6 +413,7 @@ model OrderLine {
   part         Part          @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
   partRevision PartRevision? @relation(fields: [tenantId, partRevisionId], references: [tenantId, id], onDelete: Restrict)
   challanLines ChallanLine[]
+  jobCards     JobCard[]
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
@@ -475,4 +483,247 @@ model ChallanLine {
   @@index([tenantId, challanId])
   @@index([tenantId, orderLineId])
   @@map("challan_lines")
+}
+
+// ============================================================================
+// PHASE 3: MACHINES, JOB CARDS, OPERATIONS & PRODUCTION (Forced RLS)
+// ============================================================================
+
+enum MachineStatus {
+  active
+  maintenance
+  retired
+}
+
+enum JobCardPriority {
+  low
+  normal
+  high
+  urgent
+}
+
+enum ProductionStatus {
+  not_started
+  in_progress
+  partially_completed
+  awaiting_inspection
+  rework_required
+  completed
+  on_hold
+  cancelled
+}
+
+enum InspectionResult {
+  approved
+  partial
+  rework
+  rejected
+}
+
+model Machine {
+  id                String        @id @default(uuid()) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  code              String
+  name              String
+  machineType       String        @map("machine_type")
+  hourlyRate        Decimal       @default(0) @map("hourly_rate") @db.Decimal(14, 2)
+  rateIncludesLabour Boolean      @default(false) @map("rate_includes_labour")
+  status            MachineStatus @default(active)
+  notes             String?
+  version           Int           @default(1)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy         String        @map("created_by") @db.Uuid
+  updatedBy         String        @map("updated_by") @db.Uuid
+
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  operations     JobCardOperation[]
+  productionLogs ProductionLog[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@map("machines")
+}
+
+model JobCard {
+  id                      String           @id @default(uuid()) @db.Uuid
+  tenantId                String           @map("tenant_id") @db.Uuid
+  jobCardNumber           String           @map("job_card_number")
+  orderId                 String           @map("order_id") @db.Uuid
+  orderLineId             String           @map("order_line_id") @db.Uuid
+  customerId              String           @map("customer_id") @db.Uuid
+  partId                  String           @map("part_id") @db.Uuid
+  partRevisionId          String?          @map("part_revision_id") @db.Uuid
+  partNumberSnapshot      String           @map("part_number_snapshot")
+  partNameSnapshot        String           @map("part_name_snapshot")
+  drawingRevisionSnapshot String?          @map("drawing_revision_snapshot")
+  unitSnapshot            PartUnit         @map("unit_snapshot")
+  plannedQty              Decimal          @map("planned_qty") @db.Decimal(14, 4)
+  plannedStartDate        DateTime?        @map("planned_start_date") @db.Timestamptz(6)
+  targetCompletionDate    DateTime?        @map("target_completion_date") @db.Timestamptz(6)
+  priority                JobCardPriority  @default(normal)
+  status                  ProductionStatus @default(not_started)
+  notes                   String?
+  cancellationReason      String?          @map("cancellation_reason")
+  cancelledAt             DateTime?        @map("cancelled_at") @db.Timestamptz(6)
+  cancelledBy             String?          @map("cancelled_by") @db.Uuid
+  version                 Int              @default(1)
+  createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy               String           @map("created_by") @db.Uuid
+  updatedBy               String           @map("updated_by") @db.Uuid
+
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orderLine      OrderLine          @relation(fields: [tenantId, orderLineId], references: [tenantId, id], onDelete: Restrict)
+  operations     JobCardOperation[]
+  productionLogs ProductionLog[]
+  inspections    InspectionRecord[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, jobCardNumber])
+  @@index([tenantId, orderLineId])
+  @@index([tenantId, status, targetCompletionDate])
+  @@map("job_cards")
+}
+
+model JobCardOperation {
+  id                  String           @id @default(uuid()) @db.Uuid
+  tenantId            String           @map("tenant_id") @db.Uuid
+  jobCardId           String           @map("job_card_id") @db.Uuid
+  sequenceNumber      Int              @map("sequence_number")
+  operationName       String           @map("operation_name")
+  operationType       String           @map("operation_type")
+  instructions        String?
+  machineId           String?          @map("machine_id") @db.Uuid
+  assignedUserId      String?          @map("assigned_user_id") @db.Uuid
+  plannedQty          Decimal          @map("planned_qty") @db.Decimal(14, 4)
+  plannedSetupMinutes Int              @default(0) @map("planned_setup_minutes")
+  plannedCycleMinutes Decimal          @default(0) @map("planned_cycle_minutes") @db.Decimal(10, 2)
+  plannedStart        DateTime?        @map("planned_start") @db.Timestamptz(6)
+  plannedCompletion   DateTime?        @map("planned_completion") @db.Timestamptz(6)
+  actualStart         DateTime?        @map("actual_start") @db.Timestamptz(6)
+  actualCompletion    DateTime?        @map("actual_completion") @db.Timestamptz(6)
+  status              ProductionStatus @default(not_started)
+  notes               String?
+  version             Int              @default(1)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy           String           @map("created_by") @db.Uuid
+
+  tenant            Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  jobCard           JobCard                      @relation(fields: [tenantId, jobCardId], references: [tenantId, id], onDelete: Cascade)
+  machine           Machine?                     @relation(fields: [tenantId, machineId], references: [tenantId, id], onDelete: Restrict)
+  assignmentHistory OperationAssignmentHistory[]
+  productionLogs    ProductionLog[]
+  inspections       InspectionRecord[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, jobCardId, sequenceNumber])
+  @@index([tenantId, assignedUserId, status])
+  @@index([tenantId, machineId, status])
+  @@map("job_card_operations")
+}
+
+model OperationAssignmentHistory {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  operationId       String   @map("operation_id") @db.Uuid
+  previousMachineId String?  @map("previous_machine_id") @db.Uuid
+  newMachineId      String?  @map("new_machine_id") @db.Uuid
+  previousUserId    String?  @map("previous_user_id") @db.Uuid
+  newUserId         String?  @map("new_user_id") @db.Uuid
+  reason            String?
+  changedBy         String   @map("changed_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  operation JobCardOperation @relation(fields: [tenantId, operationId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, operationId])
+  @@map("operation_assignment_history")
+}
+
+model ProductionLog {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  jobCardId          String   @map("job_card_id") @db.Uuid
+  operationId        String   @map("operation_id") @db.Uuid
+  machineId          String?  @map("machine_id") @db.Uuid
+  operatorId         String   @map("operator_id") @db.Uuid
+  grossProducedQty   Decimal  @map("gross_produced_qty") @db.Decimal(14, 4)
+  rejectedQty        Decimal  @default(0) @map("rejected_qty") @db.Decimal(14, 4)
+  reworkQty          Decimal  @default(0) @map("rework_qty") @db.Decimal(14, 4)
+  isReworkCompletion Boolean  @default(false) @map("is_rework_completion")
+  reworkSourceLogId  String?  @map("rework_source_log_id") @db.Uuid
+  producedAt         DateTime @map("produced_at") @db.Timestamptz(6)
+  shift              String?
+  downtimeMinutes    Int      @default(0) @map("downtime_minutes")
+  downtimeReason     String?  @map("downtime_reason")
+  notes              String?
+  clientUpdateId     String   @map("client_update_id")
+  payloadHash        String   @map("payload_hash")
+  isReversed         Boolean  @default(false) @map("is_reversed")
+  createdBy          String   @map("created_by") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  jobCard     JobCard                @relation(fields: [tenantId, jobCardId], references: [tenantId, id], onDelete: Restrict)
+  operation   JobCardOperation       @relation(fields: [tenantId, operationId], references: [tenantId, id], onDelete: Restrict)
+  machine     Machine?               @relation(fields: [tenantId, machineId], references: [tenantId, id], onDelete: Restrict)
+  reversal    ProductionLogReversal?
+  inspections InspectionRecord[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientUpdateId])
+  @@index([tenantId, jobCardId, operationId])
+  @@index([tenantId, operatorId, producedAt])
+  @@map("production_logs")
+}
+
+model ProductionLogReversal {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  originalLogId String   @map("original_log_id") @db.Uuid
+  reason        String
+  reversedBy    String   @map("reversed_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  originalLog ProductionLog @relation(fields: [tenantId, originalLogId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, originalLogId])
+  @@map("production_log_reversals")
+}
+
+model InspectionRecord {
+  id              String           @id @default(uuid()) @db.Uuid
+  tenantId        String           @map("tenant_id") @db.Uuid
+  productionLogId String           @map("production_log_id") @db.Uuid
+  jobCardId       String           @map("job_card_id") @db.Uuid
+  operationId     String           @map("operation_id") @db.Uuid
+  inspectedQty    Decimal          @map("inspected_qty") @db.Decimal(14, 4)
+  acceptedQty     Decimal          @map("accepted_qty") @db.Decimal(14, 4)
+  rejectedQty     Decimal          @default(0) @map("rejected_qty") @db.Decimal(14, 4)
+  reworkQty       Decimal          @default(0) @map("rework_qty") @db.Decimal(14, 4)
+  result          InspectionResult
+  isVerified      Boolean          @default(false) @map("is_verified")
+  inspectorId     String           @map("inspector_id") @db.Uuid
+  inspectedAt     DateTime         @default(now()) @map("inspected_at") @db.Timestamptz(6)
+  verifiedBy      String?          @map("verified_by") @db.Uuid
+  verifiedAt      DateTime?        @map("verified_at") @db.Timestamptz(6)
+  notes           String?
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  productionLog ProductionLog    @relation(fields: [tenantId, productionLogId], references: [tenantId, id], onDelete: Restrict)
+  jobCard       JobCard          @relation(fields: [tenantId, jobCardId], references: [tenantId, id], onDelete: Restrict)
+  operation     JobCardOperation @relation(fields: [tenantId, operationId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, productionLogId])
+  @@index([tenantId, jobCardId, operationId, isVerified])
+  @@map("inspection_records")
 }

@@ -5,15 +5,54 @@ import { addQty, compareQty } from '../../common/decimal';
 @Injectable()
 export class DispatchVerificationService {
   /**
-   * Phase 2 boundary: production job cards / verified good quantities are not yet implemented.
-   * Returns null until Phase 3/4 supplies an authoritative verified quantity source.
+   * Authoritative Phase 3 dispatchable quantity:
+   * Sum of verified accepted_qty on the final non-cancelled operation of each
+   * non-cancelled job card linked to this order line.
+   * Returns null (fail-closed) when no verified final-operation quantity exists.
    */
   async getVerifiedDispatchableQty(
-    _tx: Prisma.TransactionClient,
-    _tenantId: string,
-    _orderLineId: string,
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    orderLineId: string,
   ): Promise<string | null> {
-    return null;
+    const jobCards = await tx.jobCard.findMany({
+      where: {
+        tenantId,
+        orderLineId,
+        status: { not: 'cancelled' },
+      },
+      include: {
+        operations: {
+          where: { status: { not: 'cancelled' } },
+          orderBy: { sequenceNumber: 'asc' },
+          select: { id: true },
+        },
+      },
+    });
+
+    const finalOpIds = jobCards
+      .map((jc) => jc.operations[jc.operations.length - 1]?.id)
+      .filter((id): id is string => Boolean(id));
+
+    if (finalOpIds.length === 0) {
+      return null;
+    }
+
+    const verifiedRecords = await tx.inspectionRecord.findMany({
+      where: {
+        tenantId,
+        operationId: { in: finalOpIds },
+        isVerified: true,
+      },
+      select: { acceptedQty: true },
+    });
+
+    if (verifiedRecords.length === 0) {
+      return null;
+    }
+
+    const total = addQty(verifiedRecords.map((r) => r.acceptedQty.toFixed(4)));
+    return compareQty(total, '0.0000') > 0 ? total : null;
   }
 
   validateDispatchLimits(params: {

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { ChallanDirection, Prisma } from '@prisma/client';
-import { addQty, formatScaled, parseScaled } from '../../common/decimal';
+import { addQty, compareQty, formatScaled, parseScaled } from '../../common/decimal';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type {
@@ -367,6 +367,11 @@ export class ChallansService {
       const lines = await tx.challanLine.findMany({ where: { challanId: id, tenantId } });
 
       if (row.direction === 'outward') {
+        if (row.order_id) {
+          await tx.$queryRaw`
+            SELECT id FROM orders WHERE id = ${row.order_id}::uuid AND tenant_id = ${tenantId}::uuid FOR UPDATE
+          `;
+        }
         for (const line of lines) {
           const verifiedQty = line.orderLineId
             ? await this.dispatchVerification.getVerifiedDispatchableQty(
@@ -409,6 +414,10 @@ export class ChallansService {
         },
         include: { lines: true },
       });
+
+      if (row.direction === 'outward' && row.order_id) {
+        await this.recalculateOrderDispatchStatus(tx, tenantId, userId, row.order_id);
+      }
 
       await this.audit.logInTx(tx, {
         tenantId,
@@ -521,6 +530,10 @@ export class ChallansService {
         include: { lines: true },
       });
 
+      if (original.direction === 'outward' && original.orderId) {
+        await this.recalculateOrderDispatchStatus(tx, tenantId, userId, original.orderId);
+      }
+
       await this.audit.logInTx(tx, {
         tenantId,
         actorUserId: userId,
@@ -537,6 +550,51 @@ export class ChallansService {
       });
 
       return reversalEntry;
+    });
+  }
+
+  private async recalculateOrderDispatchStatus(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    userId: string,
+    orderId: string,
+  ) {
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: { lines: true },
+    });
+    if (!order || order.status === 'cancelled') return;
+
+    let anyDispatched = false;
+    let allDispatched = order.lines.length > 0;
+
+    for (const ol of order.lines) {
+      const postedLines = await tx.challanLine.findMany({
+        where: {
+          tenantId,
+          orderLineId: ol.id,
+          challan: { direction: 'outward', status: 'posted' },
+        },
+        select: { quantity: true },
+      });
+      const dispQty = addQty(postedLines.map((p) => p.quantity.toFixed(4)));
+      if (compareQty(dispQty, '0.0000') > 0) {
+        anyDispatched = true;
+      }
+      if (compareQty(dispQty, ol.orderedQty.toFixed(4)) < 0) {
+        allDispatched = false;
+      }
+    }
+
+    const nextStatus = allDispatched
+      ? 'dispatched'
+      : anyDispatched
+        ? 'partially_dispatched'
+        : 'ready_to_dispatch';
+
+    await tx.order.update({
+      where: { id: order.id },
+      data: { status: nextStatus, updatedBy: userId },
     });
   }
 

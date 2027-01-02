@@ -120,6 +120,24 @@ export class OrdersController {
     return { success: true, data };
   }
 
+  @Get(':id/production-progress')
+  @Roles('OWNER', 'OFFICE', 'SUPERVISOR')
+  async getProductionProgress(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const order = await this.ordersService.getById(auth.tenantId!, auth.userId, auth.role!, id);
+    return {
+      success: true,
+      data: {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        lines: order.lines,
+      },
+    };
+  }
+
   @Post(':id/lines')
   @Roles('OWNER', 'OFFICE')
   async addLine(

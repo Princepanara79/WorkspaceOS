@@ -143,6 +143,89 @@ export class OrdersService {
     return map;
   }
 
+  private async getProductionProgressMap(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    orderLineIds: string[],
+  ): Promise<
+    Map<
+      string,
+      {
+        plannedQty: string;
+        grossProducedQty: string;
+        rejectedQty: string;
+        acceptedGoodQty: string;
+        verifiedGoodQty: string;
+      }
+    >
+  > {
+    const map = new Map<
+      string,
+      {
+        plannedQty: string;
+        grossProducedQty: string;
+        rejectedQty: string;
+        acceptedGoodQty: string;
+        verifiedGoodQty: string;
+      }
+    >();
+    if (orderLineIds.length === 0) return map;
+
+    const jobCards = await tx.jobCard.findMany({
+      where: { tenantId, orderLineId: { in: orderLineIds }, status: { not: 'cancelled' } },
+      include: {
+        operations: {
+          where: { status: { not: 'cancelled' } },
+          orderBy: { sequenceNumber: 'asc' },
+          select: { id: true },
+        },
+        productionLogs: { where: { isReversed: false } },
+        inspections: true,
+      },
+    });
+
+    for (const lineId of orderLineIds) {
+      const lineJcs = jobCards.filter((j) => j.orderLineId === lineId);
+      const plannedQty = addQty(lineJcs.map((j) => j.plannedQty.toFixed(4)));
+      const finalOpIds = new Set(
+        lineJcs
+          .map((j) => j.operations[j.operations.length - 1]?.id)
+          .filter((x): x is string => Boolean(x)),
+      );
+      const logs = lineJcs.flatMap((j) => j.productionLogs);
+      const inspections = lineJcs.flatMap((j) => j.inspections);
+
+      const grossProducedQty = addQty(
+        logs
+          .filter((l) => !l.isReworkCompletion && finalOpIds.has(l.operationId))
+          .map((l) => l.grossProducedQty.toFixed(4)),
+      );
+      const rejectedQty = addQty([
+        ...logs.map((l) => l.rejectedQty.toFixed(4)),
+        ...inspections.map((i) => i.rejectedQty.toFixed(4)),
+      ]);
+      const acceptedGoodQty = addQty(
+        inspections
+          .filter((i) => finalOpIds.has(i.operationId))
+          .map((i) => i.acceptedQty.toFixed(4)),
+      );
+      const verifiedGoodQty = addQty(
+        inspections
+          .filter((i) => i.isVerified && finalOpIds.has(i.operationId))
+          .map((i) => i.acceptedQty.toFixed(4)),
+      );
+
+      map.set(lineId, {
+        plannedQty,
+        grossProducedQty,
+        rejectedQty,
+        acceptedGoodQty,
+        verifiedGoodQty,
+      });
+    }
+    return map;
+  }
+
   private projectLine(
     line: {
       id: string;
@@ -162,6 +245,13 @@ export class OrdersService {
     },
     dispatchedQty: string,
     role: MembershipRole,
+    prod?: {
+      plannedQty: string;
+      grossProducedQty: string;
+      rejectedQty: string;
+      acceptedGoodQty: string;
+      verifiedGoodQty: string;
+    },
   ) {
     const orderedStr = line.orderedQty.toFixed(4);
     const remainingStr = subtractQty(orderedStr, dispatchedQty);
@@ -174,10 +264,11 @@ export class OrdersService {
       partNumberSnapshot: line.partNumberSnapshot,
       unitSnapshot: line.unitSnapshot,
       orderedQty: orderedStr,
-      plannedQty: '0.0000',
-      grossProducedQty: '0.0000',
-      rejectedQty: '0.0000',
-      acceptedGoodQty: '0.0000',
+      plannedQty: prod?.plannedQty ?? '0.0000',
+      grossProducedQty: prod?.grossProducedQty ?? '0.0000',
+      rejectedQty: prod?.rejectedQty ?? '0.0000',
+      acceptedGoodQty: prod?.acceptedGoodQty ?? '0.0000',
+      verifiedGoodQty: prod?.verifiedGoodQty ?? '0.0000',
       dispatchedQty,
       remainingQty: remainingStr,
       dueDate: line.dueDate,
@@ -246,13 +337,16 @@ export class OrdersService {
       });
 
       const allLineIds = all.flatMap((o) => o.lines.map((l) => l.id));
-      const dispatchedMap = await this.getDispatchedMap(tx, tenantId, allLineIds);
+      const [dispatchedMap, prodMap] = await Promise.all([
+        this.getDispatchedMap(tx, tenantId, allLineIds),
+        this.getProductionProgressMap(tx, tenantId, allLineIds),
+      ]);
 
       const enriched = all
         .map((o) => {
           const scheduleFlag = this.computeScheduleFlag(o.dueDate, o.status, timeZone, atRiskDays);
           const projectedLines = o.lines.map((l) =>
-            this.projectLine(l, dispatchedMap.get(l.id) ?? '0.0000', role),
+            this.projectLine(l, dispatchedMap.get(l.id) ?? '0.0000', role, prodMap.get(l.id)),
           );
           const orderTotal = addMoney(o.lines.map((l) => l.lineTotal.toFixed(2)));
           return {
@@ -316,11 +410,11 @@ export class OrdersService {
         where: { id: tenantId },
         select: { timezone: true, atRiskDays: true },
       });
-      const dispatchedMap = await this.getDispatchedMap(
-        tx,
-        tenantId,
-        order.lines.map((l) => l.id),
-      );
+      const lineIds = order.lines.map((l) => l.id);
+      const [dispatchedMap, prodMap] = await Promise.all([
+        this.getDispatchedMap(tx, tenantId, lineIds),
+        this.getProductionProgressMap(tx, tenantId, lineIds),
+      ]);
       const orderTotal = addMoney(order.lines.map((l) => l.lineTotal.toFixed(2)));
 
       return {
@@ -347,7 +441,7 @@ export class OrdersService {
         updatedAt: order.updatedAt,
         ...(role === 'SUPERVISOR' ? {} : { orderTotal }),
         lines: order.lines.map((l) =>
-          this.projectLine(l, dispatchedMap.get(l.id) ?? '0.0000', role),
+          this.projectLine(l, dispatchedMap.get(l.id) ?? '0.0000', role, prodMap.get(l.id)),
         ),
         challans: order.challans,
       };
